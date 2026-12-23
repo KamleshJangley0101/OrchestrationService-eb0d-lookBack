@@ -1,0 +1,14 @@
+target/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.log
+.classpath
+.factorypath
+.project
+.settings/*
+target/*
+.env
+.classpath
+.factorypath

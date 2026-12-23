@@ -1,0 +1,197 @@
+name: PR Code Coverage (warn-only)
+
+# Runs on every pull request, from ANY source branch into ANY target branch.
+# This is a non-blocking quality gate: it runs the unit tests with JaCoCo and
+# publishes the coverage report. The JaCoCo 80% line-coverage rule is warn-only
+# (haltOnFailure=false in pom.xml), so a low number will NOT fail the PR.
+on:
+  pull_request:
+    branches:
+      - '**'
+
+run-name: Coverage for ${{ github.event.pull_request.head.ref }} -> ${{ github.base_ref }}
+
+concurrency:
+  group: pr-coverage-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    runs-on: cloud-runners-acc
+    permissions:
+      id-token: write
+      contents: read
+      packages: read         # required to pull gateway-core from GitHub Packages
+      pull-requests: write   # allow posting the coverage comment on the PR
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Fetch base branch history too, so patch (changed-lines) coverage can diff.
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      # Gateway-Core is a private, repo-linked GitHub Packages artifact pulled from the
+      # GitHub Maven registry. Auth uses MAVEN_PACKAGE_TOKEN (a PAT with read:packages +
+      # access to Access-Segment/Gateway-Core), mirroring GatewayReusableWorkflows.
+      - name: Create Maven settings.xml
+        env:
+          GH_TOKEN: ${{ secrets.MAVEN_PACKAGE_TOKEN }}
+        run: |
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml << EOF
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 http://maven.apache.org/xsd/settings-1.0.0.xsd">
+              <servers>
+                  <server>
+                      <id>github</id>
+                      <username>${{ github.repository_owner }}</username>
+                      <password>${GH_TOKEN}</password>
+                  </server>
+              </servers>
+              <profiles>
+                  <profile>
+                      <id>github</id>
+                      <activation>
+                          <activeByDefault>true</activeByDefault>
+                      </activation>
+                      <repositories>
+                          <repository>
+                              <id>github</id>
+                              <name>GitHub Packages</name>
+                              <url>https://maven.pkg.github.com/Access-Segment/Gateway-Core</url>
+                              <snapshots>
+                                  <enabled>true</enabled>
+                              </snapshots>
+                              <releases>
+                                  <enabled>true</enabled>
+                              </releases>
+                          </repository>
+                      </repositories>
+                  </profile>
+              </profiles>
+          </settings>
+          EOF
+
+      # Runs unit tests + jacoco:prepare-agent/report/check (warn-only).
+      # continue-on-error ensures a build/test problem never blocks the PR gate.
+      - name: Run tests with coverage
+        continue-on-error: true
+        run: mvn -B verify
+
+      # Patch (changed-lines) coverage: parses the JaCoCo XML and diffs against the PR
+      # base branch, then posts a comment showing coverage for the files/lines changed
+      # in THIS PR (distinct from overall project coverage). No external service — runs
+      # entirely within GitHub Actions. Warn-only: min-coverage-changed-files is 0 so it
+      # never fails the PR.
+      - name: Patch coverage (changed lines)
+        if: always()
+        uses: madrapps/jacoco-report@v1.7.1
+        with:
+          paths: '**/target/site/jacoco/jacoco.xml'
+          token: ${{ secrets.GITHUB_TOKEN }}
+          min-coverage-overall: 0
+          min-coverage-changed-files: 0
+          title: 'JaCoCo Patch Coverage (changed files)'
+          update-comment: true
+          debug-mode: true
+
+      # Publishes/updates a single sticky comment on the PR with the coverage
+      # number, computed from the JaCoCo CSV report. Uses the GitHub REST API
+      # directly (no third-party action). Non-blocking: informational only.
+      - name: Comment coverage on PR
+        if: always()
+        env:
+          # Built-in token; has pull-requests:write from the job `permissions` block.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          MARKER='<!-- jacoco-coverage-comment -->'
+          REPORT=target/site/jacoco/jacoco.csv
+          REPORT_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}#artifacts"
+
+          # Build the comment body from the coverage CSV.
+          if [ -f "$REPORT" ]; then
+            BODY=$(awk -F, 'NR>1 {missed+=$8; covered+=$9} END {
+              total=missed+covered;
+              if (total>0) {
+                pct=100*covered/total;
+                status = (pct < 80) ? ":warning: Below the 80% target (warn-only, not blocking)." \
+                                    : ":white_check_mark: Meets the 80% target.";
+                printf("**Line coverage: %.2f%% (%d/%d lines)**\n\n%s", pct, covered, total, status);
+              } else {
+                printf("No coverage data found in the report.");
+              }
+            }' "$REPORT")
+          else
+            BODY="No coverage report was produced (tests may have failed to run)."
+          fi
+
+          COMMENT_BODY="${MARKER}
+          ### JaCoCo Code Coverage (warn-only, target 80% line)
+
+          ${BODY}
+
+          :bar_chart: [Download the full HTML report](${REPORT_URL})"
+
+          # JSON-encode the body safely.
+          PAYLOAD=$(jq -n --arg body "$COMMENT_BODY" '{body: $body}')
+
+          API="https://api.github.com/repos/${REPO}"
+
+          # Find an existing sticky comment (by marker) to update instead of duplicating.
+          EXISTING_ID=$(curl -s -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${API}/issues/${PR_NUMBER}/comments?per_page=100" \
+            | jq -r --arg m "$MARKER" '.[] | select(.body | contains($m)) | .id' | head -n1)
+
+          if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ]; then
+            curl -s -X PATCH -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "${API}/issues/comments/${EXISTING_ID}" -d "$PAYLOAD" -o /dev/null
+            echo "Updated existing coverage comment ${EXISTING_ID}."
+          else
+            curl -s -X POST -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "${API}/issues/${PR_NUMBER}/comments" -d "$PAYLOAD" -o /dev/null
+            echo "Created new coverage comment."
+          fi
+
+      - name: Publish coverage summary
+        if: always()
+        run: |
+          REPORT=target/site/jacoco/jacoco.csv
+          echo '### JaCoCo Code Coverage (warn-only, target 80% line)' >> $GITHUB_STEP_SUMMARY
+          if [ -f "$REPORT" ]; then
+            # jacoco.csv columns: ...,LINE_MISSED,LINE_COVERED,...
+            awk -F, 'NR>1 {missed+=$8; covered+=$9} END {
+              total=missed+covered;
+              if (total>0) {
+                pct=100*covered/total;
+                printf("**Line coverage: %.2f%% (%d/%d lines)**\n", pct, covered, total) >> "/dev/stderr";
+                printf("Line coverage: %.2f%% (%d/%d lines)\n\n", pct, covered, total);
+                if (pct < 80) print ":warning: Below the 80% target (warn-only, not blocking).";
+                else print ":white_check_mark: Meets the 80% target.";
+              }
+            }' "$REPORT" >> $GITHUB_STEP_SUMMARY
+          else
+            echo 'No coverage report was produced (tests may have failed to run).' >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Upload JaCoCo HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
+          if-no-files-found: warn
+
