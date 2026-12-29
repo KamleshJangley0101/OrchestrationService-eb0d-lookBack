@@ -1,5 +1,6 @@
 package com.jlg.orchestration.dto.outbound.orderSubmit;
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonProperty;
 /**
  * OLE order submit request ({@code /api/v1/orders/orderSubmit}). Same shape as the client
  * request plus {@code customerNumber}, taken from the inbound {@code X-Customer-Number} header.
@@ -56,6 +57,7 @@ public record OrderSubmitRequest(
                 String listPrice,
                 String totalPrice,
                 String coreReturnAmount,
+                @JsonProperty("coreReturnTaxAmount") 
                 String coreReturnTax,
                 List<String> campaignSerialNumbers,
                 List<UserAction> userActions) {}        
