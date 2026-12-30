@@ -69,7 +69,7 @@ class TechManualsControllerTest {
                 "English (United States)",
                 "https://dam.jlg.com/manual.pdf");
         UpdatedTechManualsResponse response = new UpdatedTechManualsResponse(List.of(manual));
-        when(techManualsService.getUpdatedTechManuals("CUST-001", "Retail")).thenReturn(response);
+        when(techManualsService.getUpdatedTechManuals("CUST-001", "Retail", 3)).thenReturn(response);
 
         mockMvc.perform(get(URL)
                         .header("X-Customer-Number", "  CUST-001  ")
@@ -81,12 +81,12 @@ class TechManualsControllerTest {
                 .andExpect(jsonPath("$.data[0].modelNumber[0]").value("1075"))
                 .andExpect(jsonPath("$.data[0].url").value("https://dam.jlg.com/manual.pdf"));
 
-        verify(techManualsService).getUpdatedTechManuals("CUST-001", "Retail");
+        verify(techManualsService).getUpdatedTechManuals("CUST-001", "Retail", 3);
     }
 
     @Test
     void getUpdatedTechManuals_traditionalCustomerTypeCaseInsensitive_delegatesCanonicalValue() throws Exception {
-        when(techManualsService.getUpdatedTechManuals("CUST-001", "Traditional"))
+        when(techManualsService.getUpdatedTechManuals("CUST-001", "Traditional", 3))
                 .thenReturn(new UpdatedTechManualsResponse(List.of()));
 
         mockMvc.perform(get(URL)
@@ -94,7 +94,7 @@ class TechManualsControllerTest {
                         .header("X-Customer-Type", "TRADITIONAL"))
                 .andExpect(status().isOk());
 
-        verify(techManualsService).getUpdatedTechManuals("CUST-001", "Traditional");
+        verify(techManualsService).getUpdatedTechManuals("CUST-001", "Traditional", 3);
     }
 
     @Test
@@ -171,7 +171,7 @@ class TechManualsControllerTest {
 
     @Test
     void getUpdatedTechManuals_returnsContentTypeJson() throws Exception {
-        when(techManualsService.getUpdatedTechManuals("CUST-001", "Retail"))
+        when(techManualsService.getUpdatedTechManuals("CUST-001", "Retail", 3))
                 .thenReturn(new UpdatedTechManualsResponse(List.of()));
 
         mockMvc.perform(get(URL)
@@ -179,6 +179,50 @@ class TechManualsControllerTest {
                         .header("X-Customer-Type", "Retail"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON));
+    }
+
+    @Test
+    void getUpdatedTechManuals_validLookBackBoundaries_delegatesToService() throws Exception {
+        for (int lookBack : List.of(1, 7, 14)) {
+            when(techManualsService.getUpdatedTechManuals("CUST-001", "Retail", lookBack))
+                    .thenReturn(new UpdatedTechManualsResponse(List.of()));
+
+            mockMvc.perform(get(URL)
+                            .header("X-Customer-Number", "CUST-001")
+                            .header("X-Customer-Type", "Retail")
+                            .param("lookBack", String.valueOf(lookBack)))
+                    .andExpect(status().isOk());
+
+            verify(techManualsService).getUpdatedTechManuals("CUST-001", "Retail", lookBack);
+        }
+    }
+
+    @Test
+    void getUpdatedTechManuals_lookBackOutOfRange_returns400WithoutCallingService() throws Exception {
+        for (String invalidLookBack : List.of("0", "-1", "15")) {
+            mockMvc.perform(get(URL)
+                            .header("X-Customer-Number", "CUST-001")
+                            .header("X-Customer-Type", "Retail")
+                            .param("lookBack", invalidLookBack))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.errorMessage")
+                            .value("Query parameter 'lookBack' must be between 1 and 14"));
+        }
+
+        verifyNoInteractions(techManualsService);
+    }
+
+    @Test
+    void getUpdatedTechManuals_nonNumericLookBack_returns400WithoutCallingService() throws Exception {
+        mockMvc.perform(get(URL)
+                        .header("X-Customer-Number", "CUST-001")
+                        .header("X-Customer-Type", "Retail")
+                        .param("lookBack", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        verifyNoInteractions(techManualsService);
     }
 
     @Test

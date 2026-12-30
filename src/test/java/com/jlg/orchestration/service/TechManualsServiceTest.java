@@ -65,14 +65,16 @@ class TechManualsServiceTest {
         doReturn(outbound).when(apiClient).get(
                 eq(BASE_URL),
                 eq("tech-manuals-updated"),
-                eq(UpdatedTechManualsResponse.class));
+                eq(UpdatedTechManualsResponse.class),
+                eq(7));
 
-        var result = techManualsService.getUpdatedTechManuals("CUST-001", "Retail");
+        var result = techManualsService.getUpdatedTechManuals("CUST-001", "Retail", 7);
 
         verify(apiClient).get(
                 eq(BASE_URL),
                 eq("tech-manuals-updated"),
-                eq(UpdatedTechManualsResponse.class));
+                eq(UpdatedTechManualsResponse.class),
+                eq(7));
         assertNotNull(result);
         assertEquals(1, result.data().size());
         assertEquals("31222007", result.data().get(0).publicationNumber());
@@ -80,13 +82,34 @@ class TechManualsServiceTest {
     }
 
     @Test
+    void getUpdatedTechManuals_nullLookBack_defaultsToThreeDays() {
+        var outbound = new UpdatedTechManualsResponse(List.of());
+        doReturn(outbound).when(apiClient).get(
+                eq(BASE_URL),
+                eq("tech-manuals-updated"),
+                eq(UpdatedTechManualsResponse.class),
+                eq(3));
+
+        var result = techManualsService.getUpdatedTechManuals("CUST-001", "Retail", null);
+
+        verify(apiClient).get(
+                eq(BASE_URL),
+                eq("tech-manuals-updated"),
+                eq(UpdatedTechManualsResponse.class),
+                eq(3));
+        assertNotNull(result);
+        assertEquals(List.of(), result.data());
+    }
+
+    @Test
     void getUpdatedTechManuals_nullDownstreamResponse_returnsEmptyData() {
         doReturn(null).when(apiClient).get(
                 eq(BASE_URL),
                 eq("tech-manuals-updated"),
-                eq(UpdatedTechManualsResponse.class));
+                eq(UpdatedTechManualsResponse.class),
+                eq(3));
 
-        var result = techManualsService.getUpdatedTechManuals("CUST-001", null);
+        var result = techManualsService.getUpdatedTechManuals("CUST-001", null, 3);
 
         assertNotNull(result);
         assertEquals(List.of(), result.data());
@@ -98,10 +121,11 @@ class TechManualsServiceTest {
                 .when(apiClient).get(
                         eq(BASE_URL),
                         eq("tech-manuals-updated"),
-                        eq(UpdatedTechManualsResponse.class));
+                        eq(UpdatedTechManualsResponse.class),
+                        eq(3));
 
         assertThrows(OutboundApiException.class,
-                () -> techManualsService.getUpdatedTechManuals("CUST-001", "Retail"));
+                () -> techManualsService.getUpdatedTechManuals("CUST-001", "Retail", 3));
     }
 
     @Test

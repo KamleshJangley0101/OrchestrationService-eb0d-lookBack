@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -26,6 +27,9 @@ public class TechManualsController implements TechManualsApi {
     private static final String CUSTOMER_TYPE_HEADER = "X-Customer-Type";
     private static final String RETAIL_CUSTOMER_TYPE = "Retail";
     private static final String TRADITIONAL_CUSTOMER_TYPE = "Traditional";
+    private static final int MIN_LOOK_BACK_DAYS = 1;
+    private static final int MAX_LOOK_BACK_DAYS = 14;
+    private static final String DEFAULT_LOOK_BACK_DAYS = "3";
 
     public TechManualsController(TechManualsService techManualsService) {
         this.techManualsService = techManualsService;
@@ -35,13 +39,19 @@ public class TechManualsController implements TechManualsApi {
     @GetMapping("/updated")
     public UpdatedTechManualsResponse getUpdatedTechManuals(
             @RequestHeader(name = CUSTOMER_NUMBER_HEADER) String customerNumber,
-            @RequestHeader(name = CUSTOMER_TYPE_HEADER) String customerType) {
+            @RequestHeader(name = CUSTOMER_TYPE_HEADER) String customerType,
+            @RequestParam(name = "lookBack", required = false, defaultValue = DEFAULT_LOOK_BACK_DAYS) Integer lookBack) {
         if (customerNumber == null || customerNumber.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Required header 'X-Customer-Number' must not be blank");
         }
+        String resolvedCustomerType = resolveCustomerType(customerType);
+        if (lookBack == null || lookBack < MIN_LOOK_BACK_DAYS || lookBack > MAX_LOOK_BACK_DAYS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Query parameter 'lookBack' must be between 1 and 14");
+        }
         return techManualsService.getUpdatedTechManuals(
-                customerNumber.trim(), resolveCustomerType(customerType));
+                customerNumber.trim(), resolvedCustomerType, lookBack);
     }
 
     @Override

@@ -20,6 +20,7 @@ public class TechManualsService {
 
     private static final String TECH_MANUALS_UPDATED_API = "tech-manuals-updated";
     private static final String TECH_MANUALS_SEARCH_API = "tech-manuals-search";
+    private static final int DEFAULT_LOOK_BACK_DAYS = 3;
 
     private static final UpdatedTechManualsResponseMapper MAPPER =
             Mappers.getMapper(UpdatedTechManualsResponseMapper.class);
@@ -38,12 +39,14 @@ public class TechManualsService {
     }
 
     public com.jlg.orchestration.dto.inbound.techManuals.UpdatedTechManualsResponse getUpdatedTechManuals(
-            String customerNumber, String customerType) {
+            String customerNumber, String customerType, Integer lookBack) {
+        int effectiveLookBack = lookBack != null ? lookBack : DEFAULT_LOOK_BACK_DAYS;
         com.jlg.orchestration.dto.outbound.techManuals.UpdatedTechManualsResponse outboundResponse =
                 apiClient.get(
                         gatewayApisBaseUrl,
                         TECH_MANUALS_UPDATED_API,
-                        com.jlg.orchestration.dto.outbound.techManuals.UpdatedTechManualsResponse.class);
+                        com.jlg.orchestration.dto.outbound.techManuals.UpdatedTechManualsResponse.class,
+                        effectiveLookBack);
         if (outboundResponse == null) {
             return new com.jlg.orchestration.dto.inbound.techManuals.UpdatedTechManualsResponse(List.of());
         }
